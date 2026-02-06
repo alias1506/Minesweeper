@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Minesweeper</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <style>
+    @keyframes explode {
+      0% { transform: scale(1); background:#dc2626; }
+      50% { transform: scale(1.6); background:#f87171; }
+      100% { transform: scale(1); background:#dc2626; }
+    }
+    @keyframes shock {
+      0% { transform: scale(1); }
+      50% { transform: scale(1.25); }
+      100% { transform: scale(1); }
+    }
+    .explode { animation: explode .35s ease-out; }
+    .shock { animation: shock .25s ease-out; }
+  </style>
+</head>
+
+<body class="bg-slate-900 text-white h-screen overflow-hidden">
+
+  <!-- PAGE GRID -->
+  <div class="h-full grid grid-rows-[auto,1fr,auto] px-4">
+
+    <!-- HEADER -->
+    <header class="pt-4 text-center">
+      <h1 class="text-2xl font-bold leading-tight">💣 Minesweeper</h1>
+      <div class="flex justify-center gap-6 text-sm mt-1">
+        <div>Score: <span id="score">0</span></div>
+        <div>High Score: <span id="highScore">0</span></div>
+      </div>
+    </header>
+
+    <!-- BOARD AREA -->
+    <main class="flex items-center justify-center">
+      <!-- GRID WRAPPER (tight bounding box) -->
+      <div id="gridWrapper" class="relative inline-block">
+        <div id="board" class="grid bg-slate-700 p-2 rounded"></div>
+
+        <!-- OVERLAY (GRID ONLY) -->
+        <div
+          id="overlay"
+          class="absolute inset-0 hidden items-center justify-center bg-black/60 rounded"
+        >
+          <div
+            id="overlayText"
+            class="text-2xl font-bold px-6 py-3 rounded bg-slate-800 shadow-lg"
+          ></div>
+        </div>
+      </div>
+    </main>
+
+    <!-- FOOTER -->
+    <footer class="pt-3 pb-4 text-center">
+      <button
+        onclick="restart()"
+        class="px-4 py-1 bg-slate-600 hover:bg-slate-500 rounded text-sm"
+      >
+        Restart
+      </button>
+    </footer>
+
+  </div>
+
+<script>
+const board = document.getElementById("board");
+const overlay = document.getElementById("overlay");
+const overlayText = document.getElementById("overlayText");
+const scoreEl = document.getElementById("score");
+const highScoreEl = document.getElementById("highScore");
+
+const ROWS = 16;
+const COLS = 16;
+const MINES = 40;
+
+let tiles = [];
+let gameOver = false;
+let score = 0;
+
+let highScore = Number(localStorage.getItem("msHighScore")) || 0;
+highScoreEl.textContent = highScore;
+
+let TILE_SIZE = 24;
+
+function calculateTileSize(){
+  const header = document.querySelector("header").offsetHeight;
+  const footer = document.querySelector("footer").offsetHeight;
+  const availableHeight = window.innerHeight - header - footer - 32;
+  const availableWidth = window.innerWidth - 32;
+
+  TILE_SIZE = Math.floor(Math.min(
+    availableWidth / COLS,
+    availableHeight / ROWS
+  ));
+}
+
+function updateHighScore(){
+  if(score > highScore){
+    highScore = score;
+    localStorage.setItem("msHighScore", highScore);
+    highScoreEl.textContent = highScore;
+  }
+}
+
+function createBoard(){
+  tiles = [];
+  overlay.classList.add("hidden");
+  overlay.classList.remove("flex");
+
+  calculateTileSize();
+  board.style.gridTemplateColumns = `repeat(${COLS}, ${TILE_SIZE}px)`;
+  board.style.gap = "2px";
+
+  for(let y=0;y<ROWS;y++){
+    for(let x=0;x<COLS;x++){
+      tiles.push({
+        x,y,
+        mine:false,
+        revealed:false,
+        flagged:false,
+        number:0,
+        explode:false,
+        shock:false
+      });
+    }
+  }
+
+  let placed = 0;
+  while(placed < MINES){
+    const i = Math.floor(Math.random()*tiles.length);
+    if(!tiles[i].mine){
+      tiles[i].mine = true;
+      placed++;
+    }
+  }
+
+  tiles.forEach(t => t.number = countMines(t.x,t.y));
+}
+
+function get(x,y){
+  return tiles.find(t => t.x===x && t.y===y);
+}
+
+function countMines(x,y){
+  let c=0;
+  for(let dx=-1;dx<=1;dx++)
+    for(let dy=-1;dy<=1;dy++)
+      if(dx||dy){
+        const n=get(x+dx,y+dy);
+        if(n && n.mine) c++;
+      }
+  return c;
+}
+
+function revealAllMines(){
+  let d=0;
+  tiles.forEach(t=>{
+    if(t.mine){
+      setTimeout(()=>{
+        t.revealed=true;
+        draw();
+      }, d);
+      d+=25;
+    }
+  });
+}
+
+function showOverlay(text){
+  overlayText.textContent = text;
+  overlay.classList.remove("hidden");
+  overlay.classList.add("flex");
+}
+
+function reveal(x,y){
+  if(gameOver) return;
+  const t=get(x,y);
+  if(!t || t.revealed || t.flagged) return;
+
+  t.revealed=true;
+
+  if(t.mine){
+    t.explode=true;
+    for(let dx=-1;dx<=1;dx++)
+      for(let dy=-1;dy<=1;dy++){
+        const n=get(x+dx,y+dy);
+        if(n) n.shock=true;
+      }
+
+    gameOver=true;
+    updateHighScore();          // ✅ FIX
+    revealAllMines();
+    showOverlay("💥 Game Over");
+    draw();
+    return;
+  }
+
+  score++;
+  scoreEl.textContent = score;
+
+  if(t.number===0)
+    for(let dx=-1;dx<=1;dx++)
+      for(let dy=-1;dy<=1;dy++)
+        reveal(x+dx,y+dy);
+
+  checkWin();
+  draw();
+}
+
+function toggleFlag(x,y){
+  if(gameOver) return;
+  const t=get(x,y);
+  if(t && !t.revealed){
+    t.flagged=!t.flagged;
+    draw();
+  }
+}
+
+function checkWin(){
+  const safe = tiles.filter(t=>!t.mine);
+  const open = safe.filter(t=>t.revealed);
+  if(safe.length === open.length){
+    gameOver=true;
+    updateHighScore();          // ✅ FIX
+    showOverlay("🎉 YOU WIN!");
+  }
+}
+
+function draw(){
+  board.innerHTML="";
+  tiles.forEach(t=>{
+    const c=document.createElement("div");
+    c.style.width = c.style.height = TILE_SIZE+"px";
+
+    let cls="flex items-center justify-center font-bold cursor-pointer ";
+    cls += t.revealed
+      ? (t.mine?"bg-red-600 text-white":"bg-slate-300 text-black")
+      : "bg-slate-600 hover:bg-slate-500";
+
+    if(t.explode) cls+=" explode";
+    else if(t.shock) cls+=" shock";
+
+    c.className=cls;
+
+    if(t.revealed && t.mine) c.textContent="💣";
+    else if(t.flagged) c.textContent="🚩";
+    else if(t.revealed && t.number>0) c.textContent=t.number;
+
+    c.onclick=()=>reveal(t.x,t.y);
+    c.oncontextmenu=e=>{e.preventDefault();toggleFlag(t.x,t.y)};
+    board.appendChild(c);
+  });
+}
+
+function restart(){
+  gameOver=false;
+  score=0;
+  scoreEl.textContent=0;
+  createBoard();
+  draw();
+}
+
+window.addEventListener("resize", ()=>{
+  calculateTileSize();
+  draw();
+});
+
+createBoard();
+draw();
+</script>
+
+</body>
+</html>
